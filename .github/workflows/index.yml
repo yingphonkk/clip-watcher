@@ -1,9 +1,7 @@
 name: Clip index
 on:
-  schedule:
-    - cron: "41 19 * * 0"      # ทุกคืนวันอาทิตย์ (ตี 2 ครึ่งวันจันทร์ที่ไทย) เก็บใหม่ทั้งหมด
-    - cron: "41 19 * * 1-6"    # คืนอื่นเก็บเฉพาะของใหม่
-  workflow_dispatch:
+  push:
+    branches: [lab]
 permissions:
   contents: write
 concurrency: clip-index
@@ -19,7 +17,8 @@ jobs:
           git fetch --depth 1 origin data && git show FETCH_HEAD:index.json > last/index.json || rm -f last/index.json
       - name: Build
         env:
-          MODE: ${{ github.event.schedule == '41 19 * * 1-6' && 'fresh' || 'full' }}
+          MODE: fresh
+          PAUSE: '1'
         run: python3 tools/build_index.py "$MODE" | tee build.log
       - name: Replace the data branch
         run: |
