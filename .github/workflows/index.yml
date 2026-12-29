@@ -3,9 +3,6 @@ on:
   schedule:
     - cron: "41 19 * * 0"      # ทุกคืนวันอาทิตย์ (ตี 2 ครึ่งวันจันทร์ที่ไทย) เก็บใหม่ทั้งหมด
     - cron: "41 19 * * 1-6"    # คืนอื่นเก็บเฉพาะของใหม่
-  push:
-    branches: [main, lab]
-    paths: ["tools/build_index.py"]
   workflow_dispatch:
 permissions:
   contents: write
