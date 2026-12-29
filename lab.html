@@ -1,0 +1,21 @@
+<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="strict-origin-when-cross-origin"><title>lab</title>
+<body style="font:14px sans-serif"><pre id="out"></pre><img id="im" width="300"><br><video id="vi" width="300" muted autoplay loop playsinline controls></video><div id="tw"></div>
+<script>
+const say=t=>out.textContent+=t+"\n";
+const go=async(n,u,o)=>{const t=Date.now();try{const r=await fetch(u,o);const x=await r.text();say(n+": readable "+r.status+" "+x.length+"b "+(Date.now()-t)+"ms "+x.slice(0,90).replace(/\s+/g," "));return x}catch(e){say(n+": BLOCKED "+e.message)}};
+(async()=>{
+ const j=await go("booru post","https://www.sakugabooru.com/post.json?limit=2&tags=fighting+order:score");
+ await go("booru tag","https://www.sakugabooru.com/tag.json?limit=5&name_pattern=arcane&order=count");
+ await go("gemini","https://generativelanguage.googleapis.com/v1beta/models",{headers:{"x-goog-api-key":"bad"}});
+ await go("gemini post","https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",{method:"POST",headers:{"x-goog-api-key":"bad","content-type":"application/json"},body:"{}"});
+ await go("youtube","https://www.googleapis.com/youtube/v3/videos?part=id&id=jNQXAC9IVRw&key=bad");
+ await go("ytimg","https://i.ytimg.com/vi/c8o3ATfaS6w/mqdefault.jpg");
+ await go("yt oembed","https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=c8o3ATfaS6w");
+ await go("dailymotion","https://api.dailymotion.com/videos?search=animation%20fight&limit=2");
+ await go("vimeo oembed","https://vimeo.com/api/oembed.json?url=https://vimeo.com/224640635");
+ await go("x oembed","https://publish.x.com/oembed?url=https://x.com/XDevelopers/status/463440424141459456");
+ im.onload=()=>say("image ok "+im.naturalWidth);im.onerror=()=>say("image FAIL");im.src="https://www.sakugabooru.com/data/preview/28cb9bef4772dc748d28a3e1cc4a80e5.jpg";
+ vi.onloadeddata=()=>say("video ok "+vi.videoWidth+" dur "+vi.duration);vi.onerror=()=>say("video FAIL "+vi.error.code);vi.src="https://www.sakugabooru.com/data/28cb9bef4772dc748d28a3e1cc4a80e5.mp4";
+ const s=document.createElement("script");s.src="https://platform.x.com/widgets.js";s.onerror=()=>say("x widget blocked");s.onload=()=>{say("x widget loaded");twttr.ready(t=>t.widgets.createTweet("463440424141459456",tw,{theme:"dark"}).then(e=>say("tweet "+!!e)))};document.head.append(s);
+})();
+</script>
