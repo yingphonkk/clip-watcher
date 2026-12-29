@@ -1,0 +1,33 @@
+name: Clip index
+on:
+  schedule:
+    - cron: "41 19 * * 0"      # ทุกคืนวันอาทิตย์ (ตี 2 ครึ่งวันจันทร์ที่ไทย) เก็บใหม่ทั้งหมด
+    - cron: "41 19 * * 1-6"    # คืนอื่นเก็บเฉพาะของใหม่
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: clip-index
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the last index
+        run: |
+          mkdir -p last
+          git fetch --depth 1 origin data && git show FETCH_HEAD:index.json > last/index.json || rm -f last/index.json
+      - name: Build
+        env:
+          MODE: ${{ github.event.schedule == '41 19 * * 1-6' && 'fresh' || 'full' }}
+        run: python3 tools/build_index.py "$MODE" | tee build.log
+      - name: Replace the data branch
+        run: |
+          cp build.log out/build.log
+          cd out
+          git init -q -b data
+          git config user.name "clip-watcher bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.json build.log
+          git commit -q -m "Clip index $(date -u +%F)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data
