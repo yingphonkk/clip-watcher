@@ -1186,8 +1186,8 @@ const originOf = p => p.src.startsWith("x:") ? "x" : p.src.startsWith("y:") ? "y
 const originUrl = p => { const [k, v] = [originOf(p), p.src.slice(2)]; return k === "x" ? `https://x.com/${v.replace("/", "/status/")}` : k === "y" ? watchUrl(v) : /^https?:\/\//.test(p.src) ? p.src : ""; };
 const postUrl = p => `${BOORU}/post/show/${p.id}`;
 const fileUrl = p => `${BOORU}/data/${p.md5}.${p.webm ? "webm" : "mp4"}`;
-const titleOf = p => nice(workTag(p)) || "ไม่ระบุเรื่อง";
-const byline = p => { const a = artistsOf(p).slice(0, 2).map(nice).join(", "); return a ? (p.tags.includes("presumed") ? "คาดว่าวาดโดย " : "") + a : ""; };
+const titleOf = p => nice(workTag(p)) || (artistsOf(p)[0] ? "งานของ " + nice(artistsOf(p)[0]) : "งานอิสระ");
+const byline = p => { if (!workTag(p) && artistsOf(p).length < 2) return ""; const a = artistsOf(p).slice(0, 2).map(nice).join(", "); return a ? (p.tags.includes("presumed") ? "คาดว่าวาดโดย " : "") + a : ""; };
 // คลิปที่ท่าคล้ายกัน: นับแท็กที่ตรงกัน แท็กที่หายากมีน้ำหนักกว่า
 function alike(p) {
   if (!lib) return [];
@@ -1238,7 +1238,8 @@ function grid(box, list) {
 
 // ---------- ตัวเล่นคลิปจากคลัง: ต้นฉบับใน X/YouTube หรือไล่ทีละเฟรม
 let post = null;    // {p, d, how, v}
-const FPS = 23.976;
+const goneX = new Set();    // โพสต์ X ที่เพิ่งรู้ว่าไม่อยู่แล้ว
+const FPS = 23.976, TWEET_CHECK = "https://publish.x.com/oembed";
 const tweets = () => tweets.api ||= new Promise((ok, no) => {
   const s = el("script", {src: "https://platform.x.com/widgets.js", onload: () => window.twttr?.ready ? twttr.ready(ok) : no(), onerror: () => { tweets.api = null; no(); }});
   document.head.append(s);
@@ -1249,33 +1250,35 @@ function openPost(p) {
     post = {d: null};
     post.d = sheet(titleOf(p), [el("div", {class: "stage", id: "poststage"}), el("div", {id: "postbody"})], {close: () => { post.v?.pause(); post = null; redraw(); }});
   }
-  Object.assign(post, {p, how: originOf(p) || "frame"});
+  Object.assign(post, {p, how: !goneX.has(p.id) && originOf(p) || "frame"});
   post.d.title2(titleOf(p));
   stagePost();
   drawPost();
   post.d.firstChild.scrollTop = 0;
 }
 function stagePost(note = "") {
-  const {p, how} = post, from = originOf(p), say = el("p", {class: "trouble small bad", role: "status", text: note, hidden: note ? null : ""}), box = $("poststage");
+  const {p, how} = post, from = !goneX.has(p.id) && originOf(p), say = el("p", {class: "trouble small bad", role: "status", text: note, hidden: note ? null : ""}), box = $("poststage");
   post.v?.pause(); post.v = null;
   const seg = from && el("div", {class: "seg", style: "margin:10px 16px 0;background:#393939"}, [[from, from === "x" ? "โพสต์ใน X" : "คลิปใน YouTube"], ["frame", "ไล่ทีละเฟรม"]].map(([k, t]) => el("button", {"aria-pressed": String(how === k), text: t, onclick: () => { post.how = k; stagePost(); }})));
   if (how === "y") return box.replaceChildren(el("div", {class: "tube"}, el("iframe", {src: `https://www.youtube.com/embed/${p.src.slice(2)}?playsinline=1&rel=0`, allow: "autoplay; encrypted-media; picture-in-picture; fullscreen", referrerpolicy: "strict-origin-when-cross-origin", title: titleOf(p)})), seg, say);
   if (how === "x") {
     const nest = el("div", {class: "tweet"}, el("p", {class: "soft small", text: "กำลังเปิดโพสต์"}));
     box.replaceChildren(nest, seg, say);
-    const mine = p, fail = () => { if (post?.p === mine && post.how === "x") { post.how = "frame"; stagePost("โพสต์ต้นทางใน X เปิดไม่ได้แล้ว ดูจากสำเนาในคลังแทน"); } };
-    tweets().then(t => t.widgets.createTweet(p.src.split("/")[1], nest, {theme: "dark", dnt: true, conversation: "none", align: "center", lang: "th"})).then(n => n ? nest.firstChild?.tagName === "P" && nest.firstChild.remove() : fail(), fail);
+    const mine = p, fail = () => { goneX.add(mine.id); if (post?.p === mine && post.how === "x") { post.how = "frame"; stagePost("โพสต์ต้นทางใน X เปิดไม่ได้แล้ว ดูจากสำเนาในคลังแทน"); drawPost(); } };
+    // โพสต์ที่โดนลบ ตัวฝังของ X จะขึ้นกล่อง "ไม่พบ" โดยไม่แจ้งเรา เลยถามก่อนว่ายังอยู่ไหม
+    fetch(`${TWEET_CHECK}?omit_script=1&url=${encodeURIComponent(originUrl(p))}`).then(r => { if ([401, 403, 404, 410].includes(r.status)) throw 0; }, () => {}).then(tweets).then(t => t.widgets.createTweet(p.src.split("/")[1], nest, {theme: "dark", dnt: true, conversation: "none", align: "center", lang: "th"})).then(n => n ? nest.firstChild?.tagName === "P" && nest.firstChild.remove() : fail(), fail);
     return;
   }
   // ไล่ทีละเฟรม: คลิปเล่นตรงจากคลัง หนังฉายที่ 24 ภาพต่อวิ
   const v = post.v = el("video", {src: fileUrl(p), poster: `${BOORU}/data/preview/${p.md5}.jpg`, playsinline: "", loop: "", muted: "", autoplay: "", preload: "auto"}), count = el("span", {class: "count kanit"}), bar = el("input", {type: "range", class: "scrub", min: "0", max: "1000", value: "0", "aria-label": "เลื่อนหาเฟรม"}), go = el("button", {class: "round", "aria-label": "เล่นหรือหยุด"}, icon("pause"));
   v.muted = true; v.playbackRate = speed;
-  const total = () => Math.max(1, Math.floor((v.duration || 0) * FPS)), frame = () => Math.min(total() - 1, Math.floor(v.currentTime * FPS + .01));
+  let lead = 0, want = -1;    // บางคลิปเฟรมแรกไม่ได้เริ่มที่เวลา 0
+  const raw = () => Math.floor(v.currentTime * FPS + .01), total = () => Math.max(1, Math.floor((v.duration || 0) * FPS) - lead), frame = () => Math.max(0, Math.min(total() - 1, raw() - lead));
   const paint = () => { if (post?.v !== v) return; count.textContent = `เฟรม ${frame() + 1} / ${total()}`; if (document.activeElement !== bar || !v.paused) bar.value = v.currentTime / (v.duration || 1) * 1000; if (!v.paused) requestAnimationFrame(paint); };
-  const step = d => { v.pause(); const n = (frame() + d + total()) % total(); v.currentTime = (n + .5) / FPS; };
+  const step = d => { v.pause(); const n = (frame() + d + total()) % total(); want = n + lead; v.currentTime = (want + .5) / FPS; };
   v.addEventListener("play", () => { go.replaceChildren(icon("pause")); v.playbackRate = speed; paint(); });
   v.addEventListener("pause", () => go.replaceChildren(icon("play")));
-  v.addEventListener("seeked", paint); v.addEventListener("loadedmetadata", paint);
+  v.addEventListener("seeked", () => { if (want >= 0 && want < 6 && raw() > want && raw() < 6) lead = raw(); want = -1; paint(); }); v.addEventListener("loadedmetadata", paint);
   v.addEventListener("error", () => { say.textContent = "เปิดคลิปนี้ไม่ได้ กดไปหน้าต้นทางแทน"; say.hidden = false; });
   v.addEventListener("click", () => v.paused ? v.play() : v.pause());
   go.onclick = () => v.paused ? v.play() : v.pause();
@@ -1288,10 +1291,10 @@ function stagePost(note = "") {
 addEventListener("keydown", e => { if (!post?.v || e.target.tagName === "INPUT") return; const b = $("poststage").querySelectorAll(".deck .round"), k = {ArrowLeft: 0, " ": 1, ArrowRight: 2}[e.key]; if (k !== undefined) { e.preventDefault(); b[k].click(); } });
 function drawPost() {
   if (!post?.p) return;
-  const {p} = post, from = originOf(p), url = originUrl(p) || postUrl(p), by = byline(p), ep = /^#\d/.test(p.src) ? "ตอนที่ " + p.src.slice(1) : "";
+  const {p} = post, from = !goneX.has(p.id) && originOf(p), url = !goneX.has(p.id) && originUrl(p) || postUrl(p), by = byline(p), ep = /^#\d/.test(p.src) ? "ตอนที่ " + p.src.slice(1) : "";
   const jump = (text, q) => el("button", {class: "chip", text, onclick: () => { post.d.close(); show(tab, "t:" + q, "push"); }});
   sync($("postbody"), [
-    ["cur", [p.id, saved.has(starKey(p))].join(), () => el("div", {class: "cur"}, el("h3", {text: titleOf(p)}), (by || ep) && el("p", {class: "soft", text: [by, ep].filter(Boolean).join(", ")}),
+    ["cur", [p.id, saved.has(starKey(p)), from].join(), () => el("div", {class: "cur"}, el("h3", {text: titleOf(p)}), (by || ep) && el("p", {class: "soft", text: [by, ep].filter(Boolean).join(", ")}),
       el("div", {class: "acts"}, el("a", {class: "pill fill", href: url, target: "_blank", rel: "noopener"}, icon("out"), from === "x" ? "เปิดใน X" : from === "y" ? "YouTube" : "หน้าต้นทาง"),
         from === "y" && el("button", {class: "pill", onclick: () => { const c = {id: "", video: p.src.slice(2), title: titleOf(p), note: "", shots: [], length: 0, author_url: ""}; post.d.close(); setTimeout(() => { play(c, -1); log(c); }, 60); }}, icon("spark"), "ให้ AI จดช็อต"),
         el("span", {class: "push-end"}), starred(saved.has(starKey(p)), "เก็บคลิปนี้", () => keepPost(p)),

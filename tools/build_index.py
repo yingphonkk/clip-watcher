@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 SITE = "https://www.sakugabooru.com/"
 UA = "ClipWatcher/1.0 (+https://github.com/yingphonkk/clip-watcher; personal animation reference index)"
@@ -68,15 +69,79 @@ def source(s):
     return "#" + m[1] if m else ""
 
 
+def alive(kind, ref):
+    """Is the original still up? True, False, or None when nobody can tell."""
+    if kind == "x":
+        url = "https://publish.x.com/oembed?omit_script=1&url=" + urllib.parse.quote("https://x.com/" + ref.replace("/", "/status/"), safe="")
+    else:
+        url = "https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote("https://www.youtube.com/watch?v=" + ref, safe="")
+    for turn in range(3):
+        time.sleep(PAUSE / 4 * (1 + 20 * turn))
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=30) as f:
+                f.read()
+                return True
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 401, 403, 404, 410):
+                return False
+        except (urllib.error.URLError, TimeoutError):
+            pass
+    return None
+
+
+def check(posts, before):
+    """Mark originals that were removed: x:… becomes x!…, y:… becomes y!…, and the site then plays the library copy.
+    New ones are checked at once, the others once a week. The marks survive a rebuild because they come from the last index."""
+    sure = {"x": "jack/20", "y": "jNQXAC9IVRw"}      # สองอันที่รู้ว่ายังอยู่ ถ้าอันนี้ยังตอบว่าไม่อยู่ แปลว่าเราโดนกัน ไม่ใช่โพสต์หาย
+    today = int(time.time() // 86400) % 7
+    def one(kind):
+        known = sure[kind]
+        mine = [p for p in posts if p[4].startswith(kind + ":")]
+        first = not any(s.startswith(kind + "!") for s in before.values())
+        todo = []
+        for p in mine:
+            was = before.get(p[0], "")
+            if was == kind + "!" + p[4][2:]:
+                p[4] = was
+            if first or was[2:] != p[4][2:] or p[0] % 7 == today:
+                todo.append(p)
+        if not todo:
+            return
+        if not alive(kind, known):
+            print(kind, "cannot be checked from here", flush=True)
+            return
+        found, unsure = {}, 0
+        for p in todo:
+            ok = alive(kind, p[4][2:])
+            if ok is None:
+                unsure += 1
+                if unsure > 25:
+                    break
+            else:
+                found[p[0]] = ok
+        gone = sum(not ok for ok in found.values())
+        if (len(found) > 30 and gone > .8 * len(found)) or not alive(kind, known):
+            print(kind, "answers look wrong, nothing changed:", gone, "of", len(found), flush=True)
+            return
+        for p in todo:
+            if p[0] in found:
+                p[4] = kind + (":" if found[p[0]] else "!") + p[4][2:]
+        print(kind, "checked", len(found), "gone", gone, "unsure", unsure, flush=True)
+
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(one, sure))
+
+
 def main(mode):
     tags = {t["name"]: (t["count"], t["type"]) for t in get("tag.json", limit=0, order="count")}
     if len(tags) < 5000:
         sys.exit("the tag list looks wrong; keeping the last index")
-    posts = {}
-    if mode == "fresh" and os.path.exists("last/index.json"):
+    posts, before = {}, {}
+    if os.path.exists("last/index.json"):
         old = json.load(open("last/index.json", encoding="utf-8"))
-        for p in old["posts"]:
-            posts[p[0]] = [p[0], p[1], p[2], [old["tags"][i][0] for i in p[3]], p[4], p[5], p[6], p[7]]
+        before = {p[0]: p[4] for p in old["posts"]}
+        for p in old["posts"] if mode != "full" else []:
+            posts[p[0]] = [p[0], p[1], p[2], [old["tags"][i][0] for i in p[3]], re.sub(r"^([xy])!", r"\1:", p[4]), p[5], p[6], p[7]]
 
     def day(n):
         return time.strftime("%Y-%m-%d", time.gmtime(time.time() - n * 86400))
@@ -102,6 +167,7 @@ def main(mode):
             if len(got) < 100 or got[-1]["score"] < 12:
                 break
     keep = sorted(posts.values(), key=lambda p: -p[1])[:32000]
+    check(keep, before)
     used = {}
     for p in keep:
         for t in p[3]:
@@ -114,7 +180,7 @@ def main(mode):
             "posts": [[p[0], p[1], p[2], [at[t] for t in p[3] if t in at], *p[4:]] for p in keep]}
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    kinds = {k: sum(p[4].startswith(k) for p in keep) for k in ("x:", "y:")}
+    kinds = {k: sum(p[4].startswith(k) for p in keep) for k in ("x:", "x!", "y:", "y!")}
     print(len(keep), "clips,", kinds, len(names), "tags,", os.path.getsize(OUT), "bytes,", fails, "failed", flush=True)
 
 
